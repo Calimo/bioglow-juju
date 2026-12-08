@@ -1,5 +1,7 @@
 import time
-from machine import Pin, SoftI2C
+from machine import Pin, SoftI2C, UART
+from ble_uart import BLEUART
+from gps import GPS
 
 # Pinos para ESP32 comum. Ajuste conforme sua placa.
 i2c = SoftI2C(
@@ -63,10 +65,43 @@ def ler_tensao_a0():
         valor -= 65536
 
     tensao = 2*(valor * 4.096 / 32768)
-    return valor, tensao
+    ph = (-60*tensao + 317)/11
+    return tensao, ph
 
 
+ble = BLEUART()
+gps = GPS(UART(2, baudrate=9600, rx=16, tx=17, rxbuf=2048, timeout=0))
+print("Bluetooth pronto: conecte ao BioGlow e ative notificacoes TX.")
+
+ultima_medicao = time.ticks_ms()
+numero_medicao = 0
 while True:
-    valor, tensao = ler_tensao_a0()
-    print("ADC: {} | Tensao: {:.4f} V".format(valor, tensao))
-    time.sleep_ms(500)
+    gps.atualizar()
+    if time.ticks_diff(time.ticks_ms(), ultima_medicao) < 1000:
+        time.sleep_ms(20)
+        continue
+    ultima_medicao = time.ticks_ms()
+    tensao, ph = ler_tensao_a0()
+    gps.atualizar()
+    posicao = gps.posicao()
+    # Identificador curto para manter cada campo em uma notificacao de 20 bytes.
+    # Reinicia em 1 depois de 999; nao e um identificador permanente.
+    numero_medicao = numero_medicao % 999 + 1
+    prefixo = "#{} ".format(numero_medicao)
+    mensagens = [
+        prefixo + "pH:{:.2f}".format(ph),
+        prefixo + "V:{:.3f}".format(tensao),
+    ]
+    if posicao:
+        mensagens.extend([
+            prefixo + "Lat:{:.6f}".format(posicao["lat"]),
+            prefixo + "Lon:{:.6f}".format(posicao["lon"]),
+            prefixo + "HDOP:{:.2f}".format(posicao["hdop"]),
+            prefixo + "Sat:{}".format(posicao["satelites"]),
+            prefixo + "UTC:{}".format(posicao["utc"][:6]),
+        ])
+    else:
+        mensagens.append(prefixo + "GPS:sem posicao")
+    for mensagem in mensagens:
+        print(mensagem)
+        ble.enviar(mensagem)

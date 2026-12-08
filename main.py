@@ -65,8 +65,7 @@ def ler_tensao_a0():
         valor -= 65536
 
     tensao = 2*(valor * 4.096 / 32768)
-    ph = (-60*tensao + 317)/11
-    return tensao, ph
+    return tensao
 
 
 ble = BLEUART()
@@ -74,34 +73,44 @@ gps = GPS(UART(2, baudrate=9600, rx=16, tx=17, rxbuf=2048, timeout=0))
 print("Bluetooth pronto: conecte ao BioGlow e ative notificacoes TX.")
 
 ultima_medicao = time.ticks_ms()
+soma_tensoes = 0.0
+quantidade_amostras = 0
 numero_medicao = 0
 while True:
     gps.atualizar()
     if time.ticks_diff(time.ticks_ms(), ultima_medicao) < 1000:
         time.sleep_ms(20)
         continue
-    ultima_medicao = time.ticks_ms()
-    tensao, ph = ler_tensao_a0()
+    ultima_medicao = time.ticks_add(ultima_medicao, 1000)
+    tensao = ler_tensao_a0()
+    soma_tensoes += tensao
+    quantidade_amostras += 1
+    if quantidade_amostras < 10:
+        continue
+
+    tensao_media = soma_tensoes / quantidade_amostras
+    ph = (-60*tensao_media + 317)/11
+    soma_tensoes = 0.0
+    quantidade_amostras = 0
     gps.atualizar()
     posicao = gps.posicao()
-    # Identificador curto para manter cada campo em uma notificacao de 20 bytes.
-    # Reinicia em 1 depois de 999; nao e um identificador permanente.
+    # Contador curto para que cada linha caiba em uma notificacao BLE.
     numero_medicao = numero_medicao % 999 + 1
     prefixo = "#{} ".format(numero_medicao)
+    # O pH e calculado sobre a media e enviado tambem por Bluetooth.
+    print("Media de 10 amostras: {:.4f} V | pH: {:.4f}".format(tensao_media, ph))
     mensagens = [
-        prefixo + "pH:{:.2f}".format(ph),
-        prefixo + "V:{:.3f}".format(tensao),
+        "V:{:.3f}".format(tensao_media),
+        "pH:{:.2f}".format(ph),
     ]
     if posicao:
         mensagens.extend([
-            prefixo + "Lat:{:.6f}".format(posicao["lat"]),
-            prefixo + "Lon:{:.6f}".format(posicao["lon"]),
-            prefixo + "HDOP:{:.2f}".format(posicao["hdop"]),
-            prefixo + "Sat:{}".format(posicao["satelites"]),
-            prefixo + "UTC:{}".format(posicao["utc"][:6]),
+            "Lat:{:.6f}".format(posicao["lat"]),
+            "Lon:{:.6f}".format(posicao["lon"]),
         ])
     else:
-        mensagens.append(prefixo + "GPS:sem posicao")
+        mensagens.extend(["Lat:sem posicao", "Lon:sem posicao"])
     for mensagem in mensagens:
+        mensagem = prefixo + mensagem
         print(mensagem)
         ble.enviar(mensagem)

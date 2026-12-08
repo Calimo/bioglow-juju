@@ -1,4 +1,4 @@
-"""Leitura incremental de GGA com checksum e validade de cinco segundos."""
+"""Leitura incremental de GGA com checksum e ultima posicao valida por 10 s."""
 
 import time
 
@@ -47,7 +47,7 @@ class GPS:
             if campos[0] not in ("GPGGA", "GNGGA"):
                 return
             if int(campos[6]) == 0:
-                self.fix = None
+                # Preserva o ultimo fix valido ate completar a janela de 10 s.
                 return
             if campos[3] not in ("N", "S") or campos[5] not in ("E", "W"):
                 return
@@ -64,6 +64,6 @@ class GPS:
             return
 
     def posicao(self):
-        if self.fix is None or time.ticks_diff(time.ticks_ms(), self.instante) > 5000:
+        if self.fix is None or time.ticks_diff(time.ticks_ms(), self.instante) > 10000:
             return None
         return self.fix.copy()
